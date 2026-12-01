@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anti-Scalp Tickets dApp</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 16px; background: #f7f8fa; color: #1a1a1a; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+    h1 { margin-top: 0; }
+    h2 { margin-top: 0; font-size: 1.1rem; }
+    button { background: #2563eb; color: #fff; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #475569; }
+    input { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; margin-right: 6px; margin-bottom: 6px; width: 150px; }
+    .status { padding: 10px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; margin-bottom: 16px; word-break: break-all; }
+    .error { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+    .ticket-row { border-top: 1px solid #e2e8f0; padding: 10px 0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .badge { font-size: 0.78rem; padding: 2px 8px; border-radius: 999px; background: #e2e8f0; }
+    .badge.sale { background: #dcfce7; color: #166534; }
+    .badge.used { background: #fee2e2; color: #991b1b; }
+    small { color: #64748b; }
+  </style>
+</head>
+<body>
+  <h1>Anti-Scalp Event Ticketing</h1>
+  <div id="statusBox" class="status">Connect MetaMask on <strong>Sepolia</strong> to interact.</div>
+
+  <div class="card">
+    <button onclick="connectWallet()">Connect MetaMask</button>
+    <button class="secondary" onclick="loadEventData()">Refresh Data</button>
+    <p><small>Contract: <a id="etherscanLink" target="_blank"></a></small></p>
+    <p id="walletInfo"><small>Wallet: Not connected</small></p>
+  </div>
+
+  <div class="card">
+    <h2 id="eventTitle">Event Info</h2>
+    <p>Original Face Value: <strong id="faceValue">-</strong> ETH</p>
+    <p>Tickets Sold: <strong id="soldCount">-</strong> / <strong id="maxCount">-</strong></p>
+    <p>Contract Balance: <strong id="contractBalance">-</strong> ETH</p>
+    <button onclick="buyTicket()">Buy Primary Ticket</button>
+  </div>
+
+  <div class="card">
+    <h2>Resale Marketplace (Anti-Scalp Enforced)</h2>
+    <p><small>Sellers can only list tickets at or below the original face value.</small></p>
+    <div>
+      <input id="listTicketId" type="number" min="1" placeholder="Ticket ID" />
+      <input id="listPrice" type="text" placeholder="Price in ETH (e.g. 0.001)" />
+      <button onclick="listForResale()">List for Resale</button>
+      <button class="secondary" onclick="cancelResale()">Cancel Listing</button>
+    </div>
+    <div id="resaleStatus" class="status" style="display: none; margin-top: 10px; margin-bottom: 0;"></div>
+    <div id="ticketList" style="margin-top: 12px;"><small>No tickets loaded yet.</small></div>
+  </div>
+
+  <div class="card" id="organizerCard" style="display: none;">
+    <h2>Organizer Controls</h2>
+    <input id="checkInId" type="number" min="1" placeholder="Ticket ID to Check In" />
+    <button onclick="checkInTicket()">Check In Attendee</button>
+    <button class="secondary" onclick="withdrawFunds()">Withdraw Sales ETH</button>
+  </div>
+
+  <script>
+    const CONTRACT_ADDRESS = "0xca78F6138B5ACA26f60a338775D28DC2402Ac20d";
+    const ABI = [
+      "function organizer() view returns (address)",
+      "function eventName() view returns (string)",
+      "function ticketPrice() view returns (uint256)",
+      "function maxTickets() view returns (uint256)",
+      "function ticketsSold() view returns (uint256)",
+      "function tickets(uint256) view returns (address owner, bool isForSale, uint256 resalePrice, bool isUsed)",
+      "function buyTicket() payable",
+      "function listTicketForResale(uint256 _ticketId, uint256 _resalePrice)",
+      "function cancelResale(uint256 _ticketId)",
+      "function buyResaleTicket(uint256 _ticketId) payable",
+      "function checkIn(uint256 _ticketId)",
+      "function withdraw()"
+    ];
+
+    let provider, signer, contract, userAddress, currentTicketPriceWei;
+
+    document.getElementById("etherscanLink").href = `https://sepolia.etherscan.io/address/${CONTRACT_ADDRESS}`;
+    document.getElementById("etherscanLink").textContent = CONTRACT_ADDRESS;
+
+    function setStatus(msg, isError = false) {
+      const box = document.getElementById("statusBox");
+      box.innerHTML = msg;
+      box.className = isError ? "status error" : "status";
+    }
+
+    function setResaleStatus(msg, isError = false) {
+      const box = document.getElementById("resaleStatus");
+      box.style.display = "block";
+      box.innerHTML = msg;
+      box.className = isError ? "status error" : "status";
+    }
+
+    async function connectWallet() {
+      if (!window.ethereum) {
+        return setStatus("MetaMask not found. Please install MetaMask.", true);
+      }
+      try {
+        provider = new ethers.BrowserProvider(window.ethereum);
+        await provider.send("eth_requestAccounts", []);
+        const network = await provider.getNetwork();
+        if (network.chainId !== 11155111n) {
+          return setStatus("Please switch MetaMask to the <strong>Sepolia</strong> test network and try again.", true);
+        }
+        signer = await provider.getSigner();
+        userAddress = await signer.getAddress();
+        contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, signer);
+        document.getElementById("walletInfo").innerHTML = `<small>Connected: <strong>${userAddress}</strong></small>`;
+        setStatus("Connected to Sepolia!");
+        await loadEventData();
+      } catch (err) {
+        setStatus(`Connection failed: ${err.shortMessage || err.message}`, true);
+      }
+    }
+
+    async function loadEventData() {
+      if (!contract) return setStatus("Connect MetaMask first.", true);
+      try {
+        const [name, price, max, sold, org, bal] = await Promise.all([
+          contract.eventName(),
+          contract.ticketPrice(),
+          contract.maxTickets(),
+          contract.ticketsSold(),
+          contract.organizer(),
+          provider.getBalance(CONTRACT_ADDRESS)
+        ]);
+
+        currentTicketPriceWei = price;
+        document.getElementById("eventTitle").textContent = name;
+        document.getElementById("faceValue").textContent = ethers.formatEther(price);
+        document.getElementById("soldCount").textContent = sold.toString();
+        document.getElementById("maxCount").textContent = max.toString();
+        document.getElementById("contractBalance").textContent = ethers.formatEther(bal);
+
+        const isOrganizer = userAddress.toLowerCase() === org.toLowerCase();
+        document.getElementById("organizerCard").style.display = isOrganizer ? "block" : "none";
+
+        const listDiv = document.getElementById("ticketList");
+        if (sold === 0n) {
+          listDiv.innerHTML = "<small>No tickets have been bought yet.</small>";
+          return;
+        }
+
+        let html = "";
+        for (let i = 1n; i <= sold; i++) {
+          const t = await contract.tickets(i);
+          const shortOwner = `${t.owner.slice(0, 6)}...${t.owner.slice(-4)}`;
+          const isMine = t.owner.toLowerCase() === userAddress.toLowerCase();
+          let badge = `<span class="badge">Valid</span>`;
+          let actionBtn = "";
+
+          if (t.isUsed) {
+            badge = `<span class="badge used">Checked In</span>`;
+          } else if (t.isForSale) {
+            const resaleEth = ethers.formatEther(t.resalePrice);
+            badge = `<span class="badge sale">For Sale: ${resaleEth} ETH</span>`;
+            if (!isMine) {
+              actionBtn = `<button onclick="buyResale(${i}, '${t.resalePrice}')">Buy Resale</button>`;
+            }
+          }
+
+          html += `
+            <div class="ticket-row">
+              <div>
+                <strong>Ticket #${i}</strong> ${badge}<br/>
+                <small>Owner: ${shortOwner} ${isMine ? "(You)" : ""}</small>
+              </div>
+              <div>${actionBtn}</div>
+            </div>`;
+        }
+        listDiv.innerHTML = html;
+      } catch (err) {
+        setStatus(`Error loading data: ${err.shortMessage || err.message}`, true);
+      }
+    }
+
+    async function sendTx(txPromise, pendingMsg, statusFn = setStatus) {
+      try {
+        statusFn(pendingMsg);
+        const tx = await txPromise;
+        statusFn(`Transaction sent! Waiting for Sepolia confirmation... <br/><small>Hash: ${tx.hash}</small>`);
+        await tx.wait();
+        statusFn(`Confirmed! <a href="https://sepolia.etherscan.io/tx/${tx.hash}" target="_blank">View on Etherscan</a>`);
+        await loadEventData();
+      } catch (err) {
+        statusFn(`Transaction failed: ${err.reason || err.shortMessage || err.message}`, true);
+      }
+    }
+
+    function buyTicket() {
+      if (!contract) return setStatus("Connect MetaMask first.", true);
+      sendTx(contract.buyTicket({ value: currentTicketPriceWei }), "Confirm ticket purchase in MetaMask...");
+    }
+
+    function listForResale() {
+      if (!contract) return setResaleStatus("Connect MetaMask first.", true);
+      const id = document.getElementById("listTicketId").value;
+      const priceEth = document.getElementById("listPrice").value.trim().replace(",", ".");
+      if (!id || !priceEth) return setResaleStatus("Enter both a Ticket ID and a resale price in ETH.", true);
+      try {
+        const priceWei = ethers.parseEther(priceEth);
+        sendTx(contract.listTicketForResale(id, priceWei), "Confirm resale listing in MetaMask...", setResaleStatus);
+      } catch {
+        setResaleStatus("Invalid ETH amount. Example: 0.0008", true);
+      }
+    }
+
+    function cancelResale() {
+      if (!contract) return setResaleStatus("Connect MetaMask first.", true);
+      const id = document.getElementById("listTicketId").value;
+      if (!id) return setResaleStatus("Enter the Ticket ID to cancel.", true);
+      sendTx(contract.cancelResale(id), "Confirm cancellation in MetaMask...", setResaleStatus);
+    }
+
+    function buyResale(id, priceWei) {
+      sendTx(contract.buyResaleTicket(id, { value: priceWei }), "Confirm resale purchase in MetaMask...", setResaleStatus);
+    }
+
+    function checkInTicket() {
+      const id = document.getElementById("checkInId").value;
+      if (!id) return setStatus("Enter a Ticket ID to check in.", true);
+      sendTx(contract.checkIn(id), "Confirm check-in in MetaMask...");
+    }
+
+    function withdrawFunds() {
+      sendTx(contract.withdraw(), "Confirm withdrawal in MetaMask...");
+    }
+  </script>
+</body>
+</html>

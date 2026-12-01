@@ -1,0 +1,49 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_39-fd35288dbc24d644a11906609ca69bee51c6ea39",
+  "solcVersion": "0.8.39",
+  "solcLongVersion": "0.8.39+commit.ce47f2c8",
+  "compilerType": "solc",
+  "toolVersions": {
+    "hardhat": "3.23.0"
+  },
+  "userSourceNameMap": {
+    "contracts/AntiScalpTickets.sol": "project/contracts/AntiScalpTickets.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "evmVersion": "osaka",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode.linkReferences",
+            "evm.bytecode.object",
+            "evm.bytecode.opcodes",
+            "evm.bytecode.sourceMap",
+            "evm.deployedBytecode.immutableReferences",
+            "evm.deployedBytecode.linkReferences",
+            "evm.deployedBytecode.object",
+            "evm.deployedBytecode.opcodes",
+            "evm.deployedBytecode.sourceMap",
+            "evm.methodIdentifiers"
+          ]
+        }
+      },
+      "remappings": []
+    },
+    "sources": {
+      "project/contracts/AntiScalpTickets.sol": {
+        "content": "// SPDX-License-Identifier: MIT\r\npragma solidity ^0.8.0;\r\n\r\ncontract AntiScalpTickets {\r\n    // --- State Variables ---\r\n    address public organizer;\r\n    string public eventName;\r\n    uint256 public ticketPrice; // Original face value in wei\r\n    uint256 public maxTickets;\r\n    uint256 public ticketsSold;\r\n\r\n    struct Ticket {\r\n        address owner;\r\n        bool isForSale;\r\n        uint256 resalePrice;\r\n        bool isUsed;\r\n    }\r\n\r\n    // Maps ticket ID (1, 2, 3...) to its Ticket details\r\n    mapping(uint256 => Ticket) public tickets;\r\n\r\n    // --- Events (logged publicly on the blockchain) ---\r\n    event TicketPurchased(uint256 indexed ticketId, address indexed buyer, uint256 price);\r\n    event TicketListed(uint256 indexed ticketId, address indexed seller, uint256 resalePrice);\r\n    event ResaleCancelled(uint256 indexed ticketId, address indexed owner);\r\n    event TicketResold(uint256 indexed ticketId, address indexed seller, address indexed buyer, uint256 price);\r\n    event TicketCheckedIn(uint256 indexed ticketId, address indexed owner);\r\n    event FundsWithdrawn(address indexed organizer, uint256 amount);\r\n\r\n    // --- Role Permission ---\r\n    modifier onlyOrganizer() {\r\n        require(msg.sender == organizer, \"Heyy! Organizers only\");\r\n        _;\r\n    }\r\n\r\n    // Runs once when you deploy the contract\r\n    constructor(string memory _eventName, uint256 _ticketPrice, uint256 _maxTickets) {\r\n        organizer = msg.sender;\r\n        eventName = _eventName;\r\n        ticketPrice = _ticketPrice;\r\n        maxTickets = _maxTickets;\r\n    }\r\n\r\n    // 1. Primary Sale: Buy a new ticket from the organizer\r\n    function buyTicket() external payable {\r\n        require(ticketsSold < maxTickets, \"Event is sold out\");\r\n        require(msg.value == ticketPrice, \"Please pay the exact ticket price\");\r\n\r\n        ticketsSold++;\r\n        tickets[ticketsSold] = Ticket({\r\n            owner: msg.sender,\r\n            isForSale: false,\r\n            resalePrice: 0,\r\n            isUsed: false\r\n        });\r\n\r\n        emit TicketPurchased(ticketsSold, msg.sender, msg.value);\r\n    }\r\n\r\n    // 2. Anti-Scalping Resale: List your ticket at or below original face value\r\n    function listTicketForResale(uint256 _ticketId, uint256 _resalePrice) external {\r\n        require(_ticketId > 0 && _ticketId <= ticketsSold, \"Invalid ticket ID\");\r\n        Ticket storage ticket = tickets[_ticketId];\r\n\r\n        require(ticket.owner == msg.sender, \"You do not own this ticket\");\r\n        require(!ticket.isUsed, \"Ticket has already been used\");\r\n        require(_resalePrice > 0, \"Price must be greater than 0\");\r\n        require(_resalePrice <= ticketPrice, \"Anti-scalp rule: price cannot exceed original face value\");\r\n\r\n        ticket.isForSale = true;\r\n        ticket.resalePrice = _resalePrice;\r\n\r\n        emit TicketListed(_ticketId, msg.sender, _resalePrice);\r\n    }\r\n\r\n    // 3. Cancel a resale listing\r\n    function cancelResale(uint256 _ticketId) external {\r\n        require(_ticketId > 0 && _ticketId <= ticketsSold, \"Invalid ticket ID\");\r\n        Ticket storage ticket = tickets[_ticketId];\r\n\r\n        require(ticket.owner == msg.sender, \"You do not own this ticket\");\r\n        require(ticket.isForSale, \"Ticket is not listed for sale\");\r\n\r\n        ticket.isForSale = false;\r\n        ticket.resalePrice = 0;\r\n\r\n        emit ResaleCancelled(_ticketId, msg.sender);\r\n    }\r\n\r\n    // 4. Secondary Sale: Buy a listed ticket directly from another user\r\n    function buyResaleTicket(uint256 _ticketId) external payable {\r\n        require(_ticketId > 0 && _ticketId <= ticketsSold, \"Invalid ticket ID\");\r\n        Ticket storage ticket = tickets[_ticketId];\r\n\r\n        require(ticket.isForSale, \"Ticket is not for sale\");\r\n        require(!ticket.isUsed, \"Ticket has already been used\");\r\n        require(msg.sender != ticket.owner, \"You cannot buy your own ticket\");\r\n        require(msg.value == ticket.resalePrice, \"Please pay the exact resale price\");\r\n\r\n        address previousOwner = ticket.owner;\r\n\r\n        // Update state BEFORE sending ETH (prevents reentrancy attacks)\r\n        ticket.owner = msg.sender;\r\n        ticket.isForSale = false;\r\n        ticket.resalePrice = 0;\r\n\r\n        // Pay the previous owner\r\n        (bool sent, ) = payable(previousOwner).call{value: msg.value}(\"\");\r\n        require(sent, \"Failed to pay the seller\");\r\n\r\n        emit TicketResold(_ticketId, previousOwner, msg.sender, msg.value);\r\n    }\r\n\r\n    // 5. Door Check-In: Organizer marks a ticket as used\r\n    function checkIn(uint256 _ticketId) external onlyOrganizer {\r\n        require(_ticketId > 0 && _ticketId <= ticketsSold, \"Invalid ticket ID\");\r\n        Ticket storage ticket = tickets[_ticketId];\r\n\r\n        require(!ticket.isUsed, \"Ticket is already checked in\");\r\n\r\n        ticket.isUsed = true;\r\n        ticket.isForSale = false;\r\n        ticket.resalePrice = 0;\r\n\r\n        emit TicketCheckedIn(_ticketId, ticket.owner);\r\n    }\r\n\r\n    // 6. Organizer withdraws ETH earned from primary ticket sales\r\n    function withdraw() external onlyOrganizer {\r\n        uint256 balance = address(this).balance;\r\n        require(balance > 0, \"No funds to withdraw\");\r\n\r\n        (bool sent, ) = payable(organizer).call{value: balance}(\"\");\r\n        require(sent, \"Withdrawal failed\");\r\n\r\n        emit FundsWithdrawn(organizer, balance);\r\n    }\r\n}"
+      }
+    }
+  }
+}
