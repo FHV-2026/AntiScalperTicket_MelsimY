@@ -5,10 +5,10 @@ Attendees can buy primary tickets at face value and resell them peer-to-peer, wh
 Only the event organizer can check in attendees at the door and withdraw primary sale funds.
 
 # Live Links
-- Live Frontend (GitHub Pages): `https://fhv-2026.github.io/AntiScalperTicket_MelsimY/`
+- Live Frontend (GitHub Pages): https://fhv-2026.github.io/AntiScalperTicket_MelsimY/
 - Sepolia Contract Address: `0xca78F6138B5ACA26f60a338775D28DC2402Ac20d`
 - Sepolia Etherscan: https://sepolia.etherscan.io/address/0xca78F6138B5ACA26f60a338775D28DC2402Ac20d
-- Demo Video (3–5 min): `https://drive.google.com/file/d/1rHK2FZdZVuOQQPHUjgGn2ZAAnW0hCzxW/view?usp=sharing`
+- Demo Video (3–5 min): https://drive.google.com/file/d/1rHK2FZdZVuOQQPHUjgGn2ZAAnW0hCzxW/view?usp=sharing
 
 # Key Features
 - Primary Ticket Sales: Attendees purchase tickets directly from the smart contract at face value (`0.001 ETH`).
